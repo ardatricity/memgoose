@@ -10,6 +10,8 @@ export type AtlasSearchStageDeps = {
   // Whether docs is the whole collection, not filtered by an earlier stage. The word index uses it
   // to tell how much of its text is still in the collection.
   isWholeCollection: boolean
+  // The value of a $limit stage directly after $search, if there is one
+  limit?: number
 }
 
 // The BM25 parameters of Atlas Search. K1: how soon more repetitions of a word stop raising the
@@ -117,7 +119,7 @@ export function runAtlasSearchStage(
   stage: AtlasSearchStage,
   deps: AtlasSearchStageDeps
 ): Record<string, unknown>[] {
-  const { resolveFieldPath, searchIndexRegistry, model, isWholeCollection } = deps
+  const { resolveFieldPath, searchIndexRegistry, model, isWholeCollection, limit } = deps
 
   if (!stage.text || typeof stage.text.path !== 'string' || typeof stage.text.query !== 'string') {
     throw new Error('memgoose: $search requires text.path and text.query strings')
@@ -175,5 +177,5 @@ export function runAtlasSearchStage(
   for (let i = 0; i < docs.length; i++) if (wordsFound[i] >= wordsNeeded) found.push(i)
   // The sort is stable: documents with equal scores stay in their original order
   found.sort((a, b) => scores[b] - scores[a])
-  return found.map(i => ({ ...docs[i], score: scores[i] }))
+  return found.slice(0, limit).map(i => ({ ...docs[i], score: scores[i] }))
 }

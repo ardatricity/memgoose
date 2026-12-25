@@ -605,6 +605,26 @@ describe('$search ranking', () => {
     assert.deepStrictEqual(await placesOf('other'), [1])
   })
 
+  it('returns the best matches with a $limit right after it', async () => {
+    const Texts = await collectionOf(['red fox runs', 'red', 'blue', 'red red fox'])
+    const hits = async (...stages: ({ $limit: number } | { $skip: number })[]) =>
+      (
+        await Texts.aggregate([
+          { $search: { text: { path: 'text', query: 'red fox' } } },
+          ...stages
+        ])
+      ).map(r => [r.place, r.score])
+
+    const all = await hits()
+    assert.deepStrictEqual(
+      all.map(([place]) => place),
+      [3, 0, 1]
+    )
+    assert.deepStrictEqual(await hits({ $limit: 2 }), all.slice(0, 2))
+    assert.deepStrictEqual(await hits({ $limit: 9 }), all)
+    assert.deepStrictEqual(await hits({ $skip: 1 }, { $limit: 1 }), [all[1]])
+  })
+
   it('ranks inside $facet', async () => {
     const Texts = await collectionOf(['red fox', 'green fox fox', 'blue bird', 'red red bird'])
     const [facets] = await Texts.aggregate<{ red: Doc[]; count: { n: number }[] }>([

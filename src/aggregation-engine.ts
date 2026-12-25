@@ -50,7 +50,9 @@ export class AggregationEngine<T extends object = Record<string, unknown>> {
     for (let i = startIndex; i < pipeline.length; i++) {
       const stage = pipeline[i]
       if ('$search' in stage) {
-        results = this.atlasSearch(results, stage.$search, i === 0)
+        const next = pipeline[i + 1]
+        const limit = next && '$limit' in next ? next.$limit : undefined
+        results = this.atlasSearch(results, stage.$search, i === 0, limit)
       } else {
         results = await this.executeStage(results, stage)
       }
@@ -112,13 +114,15 @@ export class AggregationEngine<T extends object = Record<string, unknown>> {
   private atlasSearch(
     data: AggregationResult[],
     stage: AtlasSearchStage,
-    isWholeCollection = false
+    isWholeCollection = false,
+    limit?: number
   ): AggregationResult[] {
     return runAtlasSearchStage(data, stage, {
       resolveFieldPath: (doc, path) => this.resolveFieldPath(doc, path),
       searchIndexRegistry: this.model._getSearchIndexRegistry(),
       model: this.model,
-      isWholeCollection
+      isWholeCollection,
+      limit
     })
   }
 
