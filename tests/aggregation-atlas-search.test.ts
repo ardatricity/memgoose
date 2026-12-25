@@ -2,6 +2,14 @@ import { describe, it, beforeEach } from 'node:test'
 import assert from 'node:assert'
 import { Schema, model } from '../index'
 
+// The expected scores are those of Atlas Search in MongoDB 9.0.9 for the same documents and queries
+function assertScore(actual: unknown, expected: number) {
+  assert.ok(
+    typeof actual === 'number' && Math.abs(actual - expected) < 0.00001,
+    `score ${actual}, expected ${expected}`
+  )
+}
+
 describe('$search aggregation', () => {
   interface Doc {
     title: string
@@ -83,7 +91,7 @@ describe('$search aggregation', () => {
 
     assert.strictEqual(results.length, 1)
     assert.strictEqual(results[0].title, 'Apple Pie')
-    assert.strictEqual(results[0].relevance, 1)
+    assertScore(results[0].relevance, 0.27726)
     assert.ok(!('score' in results[0]))
   })
 
@@ -102,7 +110,7 @@ describe('$search aggregation', () => {
     ])
 
     assert.strictEqual(results.length, 1)
-    assert.strictEqual(results[0].fromMeta, 1)
+    assertScore(results[0].fromMeta, 0.13076)
   })
 
   it('throws for unsupported $meta key', async () => {
@@ -351,5 +359,269 @@ describe('$search aggregation', () => {
         ]),
       /text\.path and text\.query/
     )
+  })
+})
+
+describe('$search ranking', () => {
+  type Doc = { place: number; text: unknown; other?: string }
+  type Hit = [place: number, score: number]
+
+  const words = (count: number) => Array.from({ length: count }, (_, i) => `word${i}`).join(' ')
+
+  // Creates a new model with one document for each text. A document's place is its index in texts.
+  let models = 0
+  async function collectionOf(texts: unknown[]) {
+    const schema = new Schema<Doc>({ place: Number, text: Schema.Types.Mixed, other: String })
+    const Texts = model<Doc>(`AtlasSearchRanking${models++}`, schema)
+    await Texts.insertMany(texts.map((text, place) => ({ place, text })))
+    return Texts
+  }
+
+  async function assertHits(
+    Texts: Awaited<ReturnType<typeof collectionOf>>,
+    query: string,
+    expected: Hit[],
+    path = 'text'
+  ) {
+    const results = await Texts.aggregate([{ $search: { text: { path, query } } }])
+    assert.deepStrictEqual(
+      results.map(r => r.place),
+      expected.map(([place]) => place),
+      `documents found with "${query}"`
+    )
+    expected.forEach(([, score], i) => assertScore(results[i].score, score))
+  }
+
+  it('finds documents with any of the words, best match first', async () => {
+    const Texts = await collectionOf([
+      'The quick brown fox jumps over the lazy dog',
+      'A brown bear and a brown fox share the river',
+      'Foxes are quick',
+      'The dog sleeps',
+      'İstanbul’da kahverengi tilki, hızlı köpek',
+      'Release 2.5 of fox-tools, by John’s team'
+    ])
+
+    // prettier-ignore
+    const searches: [query: string, expected: Hit[]][] = [
+      ['fox', [[5, 0.28444], [0, 0.26877], [1, 0.25473]]],
+      ['brown fox', [[1, 0.80814], [0, 0.66801], [5, 0.28444]]],
+      ['brown brown fox', [[1, 1.36154], [0, 1.06725], [5, 0.28444]]],
+      ['quick cat', [[2, 0.59643], [0, 0.39924]]],
+      ['FOXES', [[2, 0.89233]]],
+      ['fo', []],
+      ['cat', []],
+      ['fox-tools', [[5, 0.91659], [0, 0.26877], [1, 0.25473]]],
+      ['2.5', [[5, 0.63215]]],
+      ['5', []],
+      ['john’s', [[5, 0.63215]]],
+      ['john', []],
+      ['KÖPEK', [[4, 0.76619]]],
+      ['istanbul’da tilki', [[4, 1.53238]]]
+    ]
+    for (const [query, expected] of searches) await assertHits(Texts, query, expected)
+  })
+
+  it('counts a long text against a hit', async () => {
+    const Texts = await collectionOf([
+      'red',
+      ...[38, 39, 40, 41, 99].map(count => `red ${words(count)}`),
+      `red red ${words(298)}`,
+      'blue',
+      ''
+    ])
+
+    // Atlas Search rounds lengths from 40 words on, so texts of 40 and 41 words score the same
+    // prettier-ignore
+    await assertHits(Texts, 'red', [
+      [0, 0.13888], [1, 0.10141], [2, 0.10069], [3, 0.10069], [4, 0.09929], [5, 0.07219], [6, 0.06207]
+    ])
+  })
+
+  it('splits text of other scripts into words', async () => {
+    const Texts = await collectionOf([
+      '日本語のテスト',
+      '搜索测试',
+      'ภาษาไทย ทดสอบ',
+      'צה"ל שלום',
+      'naïve cafe\u0301',
+      'happy 👍🏽 1️⃣',
+      'foo_bar foo.bar foo/bar'
+    ])
+
+    const searches: [query: string, expected: Hit[]][] = [
+      ['日本', [[0, 1.22554]]],
+      ['本', [[0, 0.61277]]],
+      ['テスト', [[0, 0.61277]]],
+      ['テ', []],
+      ['测试', [[1, 1.36905]]],
+      ['ภาษาไทย', [[2, 0.89387]]],
+      ['ภาษา', []],
+      ['צה"ל', [[3, 0.89387]]],
+      ['naïve', [[4, 0.89387]]],
+      ['naive', []],
+      ['cafe', []],
+      ['👍🏽', [[5, 0.77532]]],
+      ['👍', []],
+      ['1', []],
+      ['foo', [[6, 0.68453]]],
+      ['foo_bar', [[6, 0.68453]]]
+    ]
+    for (const [query, expected] of searches) await assertHits(Texts, query, expected)
+  })
+
+  it('treats symbols, joined words and very long words like Atlas Search', async () => {
+    const Texts = await collectionOf([
+      '★★★★★ great',
+      'great phone case',
+      'bad',
+      '♪ song ♫',
+      '🇹🇷🇩🇪 flags',
+      'family 👨‍👩‍👧',
+      'ΣΟΦΟΣ word',
+      'a‿b joined',
+      `${'x'.repeat(300)} tail`,
+      'צ׳יפס צה"ל'
+    ])
+
+    // prettier-ignore
+    await assertHits(Texts, 'great', [[1, 0.64418], [0, 0.44897]])
+    const searches: [query: string, expected: Hit[]][] = [
+      ['★', [[0, 1.36468]]],
+      ['♫', [[3, 0.86627]]],
+      ['🇩🇪', [[4, 0.86627]]],
+      ['👨‍👩‍👧', [[5, 1.0131]]],
+      ['👨', []],
+      ['σοφοσ', [[6, 1.0131]]],
+      ['σοφος', []],
+      ['a‿b', [[7, 1.0131]]],
+      ['b', []],
+      // A word has at most 255 characters. The rest is the next word.
+      ['x'.repeat(255), [[8, 0.86627]]],
+      ['x'.repeat(45), [[8, 0.86627]]],
+      ['צ׳יפס', [[9, 1.0131]]],
+      ['יפס', []]
+    ]
+    for (const [query, expected] of searches) await assertHits(Texts, query, expected)
+  })
+
+  it('splits long rows of characters without a word quickly', async () => {
+    const start = performance.now()
+    for (const row of ['\u200C', '\u{E0061}', '_', '‿', '\u0301', '"', '👨\u200D', 'カ', '1,']) {
+      for (const before of ['', 'a', 'א', '1,']) {
+        const Texts = await collectionOf([before + row.repeat(20_000) + ' red'])
+        assert.strictEqual(
+          (await Texts.aggregate([{ $search: { text: { path: 'text', query: 'red' } } }])).length,
+          1
+        )
+      }
+    }
+    // This takes well under a second. If the time grew faster than the text, it would take minutes.
+    assert.ok(performance.now() - start < 10_000)
+  })
+
+  it('searches strings only, also those in an array', async () => {
+    const Texts = await collectionOf([
+      42,
+      '42 red',
+      ['red fox', 'green'],
+      ['red', 5, ['red']],
+      { a: 'red' },
+      null,
+      true,
+      undefined
+    ])
+
+    await assertHits(Texts, '42', [[1, 0.4735]])
+    // prettier-ignore
+    await assertHits(Texts, 'red', [[3, 0.08695], [1, 0.06446], [2, 0.05434]])
+    await assertHits(Texts, 'fox green', [[2, 0.79835]])
+    for (const query of ['5', 'true', 'object']) await assertHits(Texts, query, [])
+  })
+
+  it('searches a field of nested documents', async () => {
+    const Texts = await collectionOf([
+      [{ name: 'red fox' }, { name: 'green' }],
+      { name: 'red' },
+      'red'
+    ])
+
+    // prettier-ignore
+    await assertHits(Texts, 'red', [[1, 0.10418], [0, 0.0688]], 'text.name')
+    await assertHits(Texts, 'fox green', [[0, 0.52313]], 'text.name')
+  })
+
+  it('follows inserts, updates and deletes', async () => {
+    const Texts = await collectionOf(['red fox', 'red fox', 'blue bird'])
+    // prettier-ignore
+    await assertHits(Texts, 'red', [[0, 0.21364], [1, 0.21364]])
+    await assertHits(Texts, 'bird', [[2, 0.44583]])
+
+    await Texts.updateOne({ place: 1 }, { $set: { text: 'green fox fox' } })
+    await Texts.create({ place: 3, text: 'red red bird' })
+    // prettier-ignore
+    await assertHits(Texts, 'red', [[3, 0.41015], [0, 0.34314]])
+    // prettier-ignore
+    await assertHits(Texts, 'fox', [[1, 0.41015], [0, 0.34314]])
+
+    await Texts.deleteMany({ place: { $in: [0, 2] } })
+    await assertHits(Texts, 'red', [[3, 0.43322]])
+    await assertHits(Texts, 'fox', [[1, 0.43322]])
+  })
+
+  it('finds the current text only, also after many long ones', async () => {
+    const Texts = await collectionOf(['red fox', 'blue bird'])
+    const placesOf = async (query: string) =>
+      (await Texts.aggregate([{ $search: { text: { path: 'text', query } } }])).map(r => r.place)
+
+    for (let i = 0; i < 30; i++) {
+      await Texts.updateOne({ place: 0 }, { $set: { text: `red${i} ${words(10_000)}` } })
+      assert.deepStrictEqual(await placesOf(`red${i} bird`), [1, 0])
+      assert.deepStrictEqual(await placesOf('red0'), i === 0 ? [0] : [])
+    }
+  })
+
+  it('keeps the fields of a collection apart', async () => {
+    const Texts = await collectionOf(['red fox', 'blue bird'])
+    await Texts.updateOne({ place: 1 }, { $set: { other: 'red fox' } })
+
+    const placesOf = async (path: string) =>
+      (await Texts.aggregate([{ $search: { text: { path, query: 'red' } } }])).map(r => r.place)
+    assert.deepStrictEqual(await placesOf('text'), [0])
+    assert.deepStrictEqual(await placesOf('other'), [1])
+  })
+
+  it('ranks inside $facet', async () => {
+    const Texts = await collectionOf(['red fox', 'green fox fox', 'blue bird', 'red red bird'])
+    const [facets] = await Texts.aggregate<{ red: Doc[]; count: { n: number }[] }>([
+      {
+        $facet: {
+          red: [{ $search: { text: { path: 'text', query: 'red' } } }, { $limit: 1 }],
+          count: [{ $count: 'n' }]
+        }
+      }
+    ])
+
+    assert.deepStrictEqual(
+      facets.red.map(r => r.place),
+      [3]
+    )
+    assert.strictEqual(facets.count[0].n, 4)
+  })
+
+  it('ranks only the documents that an earlier $match leaves', async () => {
+    const Texts = await collectionOf(['red fox', 'green fox fox', 'blue bird', 'red red bird'])
+    const results = await Texts.aggregate([
+      { $match: { place: { $in: [1, 3] } } },
+      { $search: { text: { path: 'text', query: 'red' } } }
+    ])
+
+    assert.deepStrictEqual(
+      results.map(r => r.place),
+      [3]
+    )
+    assertScore(results[0].score, 0.43322)
+    // prettier-ignore
+    await assertHits(Texts, 'red', [[3, 0.41015], [0, 0.34314]])
   })
 })

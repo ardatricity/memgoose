@@ -48,7 +48,12 @@ export class AggregationEngine<T extends object = Record<string, unknown>> {
 
     // Apply remaining stages sequentially
     for (let i = startIndex; i < pipeline.length; i++) {
-      results = await this.executeStage(results, pipeline[i])
+      const stage = pipeline[i]
+      if ('$search' in stage) {
+        results = this.atlasSearch(results, stage.$search, i === 0)
+      } else {
+        results = await this.executeStage(results, stage)
+      }
     }
 
     return results
@@ -76,6 +81,7 @@ export class AggregationEngine<T extends object = Record<string, unknown>> {
     if ('$out' in stage) return await this.out(data, stage.$out)
     if ('$merge' in stage) return await this.merge(data, stage.$merge)
     if ('$vectorSearch' in stage) return this.vectorSearch(data, stage.$vectorSearch)
+    // Only reached inside $facet: execute() handles a $search of the pipeline itself
     if ('$search' in stage) return this.atlasSearch(data, stage.$search)
 
     throw new Error(`Unknown aggregation stage: ${Object.keys(stage)[0]}`)
@@ -103,10 +109,16 @@ export class AggregationEngine<T extends object = Record<string, unknown>> {
     })
   }
 
-  private atlasSearch(data: AggregationResult[], stage: AtlasSearchStage): AggregationResult[] {
+  private atlasSearch(
+    data: AggregationResult[],
+    stage: AtlasSearchStage,
+    isWholeCollection = false
+  ): AggregationResult[] {
     return runAtlasSearchStage(data, stage, {
       resolveFieldPath: (doc, path) => this.resolveFieldPath(doc, path),
-      searchIndexRegistry: this.model._getSearchIndexRegistry()
+      searchIndexRegistry: this.model._getSearchIndexRegistry(),
+      model: this.model,
+      isWholeCollection
     })
   }
 

@@ -24,6 +24,7 @@ Complete guide to using the aggregation pipeline in memgoose.
   - [$facet](#facet---multi-pipeline-processing) 🆕
   - [$out](#out---output-to-collection) 🆕
   - [$merge](#merge---merge-into-collection) 🆕
+  - [$search](#search---full-text-search) 🆕
 - [Accumulator Operators](#accumulator-operators)
 - [Expression Operators](#expression-operators)
   - [Date Operators](#date-operators) 🆕
@@ -610,6 +611,41 @@ await User.aggregate([
 - `insert` - Insert new document
 - `discard` - Discard document
 - `fail` - Throw error if document doesn't exist
+
+---
+
+### $search - Full-Text Search
+
+Finds documents by the words in a text field, best match first. Words are split and scored (BM25) like MongoDB Atlas Search does by default.
+
+```typescript
+const results = await Article.aggregate([
+  { $search: { text: { path: 'title', query: 'brown fox' } } },
+  { $limit: 10 },
+  { $project: { title: 1, score: { $meta: 'searchScore' } } }
+])
+
+// Result:
+// [
+//   { _id: ..., title: 'A brown bear and a brown fox', score: 0.69 },
+//   { _id: ..., title: 'The quick fox', score: 0.24 }
+// ]
+```
+
+**What it finds:**
+
+- A document with **any** of the words is found. It scores higher when it has more of the words or has them more often, when the words are rare in the collection, and when the text is short.
+- Only whole words match, in upper or lower case: `fox` finds "Fox" and "fox-tools", but not "foxes".
+- Only strings are searched, including strings in arrays. Use a dotted path for nested fields: `path: 'comments.text'`.
+
+**Differences from Atlas Search:**
+
+- Only the `text` operator is supported, with one `path` and one `query` string. Its other options, such as `fuzzy` and `score`, and the analyzers in the index definition are ignored.
+- No search index is needed. If the schema defines search indexes with `schema.searchIndex()`, `index` has to name one of them that includes the `path`. A definition with `dynamic: false` has to list nested fields by their full path, such as `'comments.text'`.
+- `$search` doesn't have to be the first stage. After other stages, it ranks only the documents they leave.
+- The score is also added to each result as `score`.
+
+**Performance:** The words of each searched field are kept in memory, so the first search on a field takes longest. Put `$match` after `$search`: with a different `$match` before each search, texts may have to be split into words again.
 
 ---
 
@@ -1543,7 +1579,8 @@ memgoose aims for MongoDB compatibility but has some differences:
 
 - `$graphLookup` - Recursive lookup
 - `$redact` - Document redaction
-- Text search stages (`$text`, `$search`)
+- `$text` - Text search in `$match` (use [`$search`](#search---full-text-search))
+- `$search` operators other than `text`
 - `$geoNear` - Geospatial queries
 - `$collStats` - Collection statistics
 - Complex nested pipeline expressions in `$lookup`
