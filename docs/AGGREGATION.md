@@ -634,7 +634,7 @@ const results = await Article.aggregate([
 
 **What it finds:**
 
-- A document with **any** of the words is found. It scores higher when it has more of the words or has them more often, when the words are rare in the collection, and when the text is short.
+- A document with **any** of the words is found, or only one with all of them if you add `matchCriteria: 'all'` next to `query`. It scores higher when it has more of the words or has them more often, when the words are rare in the collection, and when the text is short.
 - Only whole words match, in upper or lower case: `fox` finds "Fox" and "fox-tools", but not "foxes".
 - Only strings are searched, including strings in arrays. Use a dotted path for nested fields: `path: 'comments.text'`.
 

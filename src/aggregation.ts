@@ -37,7 +37,8 @@ export type VectorSearchStage = {
 
 export type AtlasSearchStage = {
   index?: string
-  text: { path: string; query: string }
+  // matchCriteria: whether a document has to contain any (the default) or all of the words
+  text: { path: string; query: string; matchCriteria?: 'any' | 'all' }
 }
 
 // Group stage configuration

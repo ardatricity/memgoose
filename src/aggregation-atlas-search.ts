@@ -109,7 +109,8 @@ function searchableText(value: unknown): string {
 
 /**
  * Runs `$search` with the `text` operator: returns the documents that contain any of the query's
- * words, best match first, with the same BM25 scores as Atlas Search.
+ * words, best match first, with the same BM25 scores as Atlas Search. With `matchCriteria: 'all'`,
+ * a document has to contain all of the words.
  */
 export function runAtlasSearchStage(
   docs: Record<string, unknown>[],
@@ -120,6 +121,10 @@ export function runAtlasSearchStage(
 
   if (!stage.text || typeof stage.text.path !== 'string' || typeof stage.text.query !== 'string') {
     throw new Error('memgoose: $search requires text.path and text.query strings')
+  }
+  const matchCriteria = stage.text.matchCriteria ?? 'any'
+  if (matchCriteria !== 'any' && matchCriteria !== 'all') {
+    throw new Error('memgoose: $search text.matchCriteria has to be "any" or "all"')
   }
 
   assertSearchTextPathAllowed(searchIndexRegistry, stage.index, stage.text.path)
@@ -148,6 +153,7 @@ export function runAtlasSearchStage(
   const averageLength = totalLength / textsWithWords
 
   const scores = new Float64Array(docs.length)
+  const wordsFound = new Uint32Array(docs.length)
   for (const [word, timesInQuery] of queryWords) {
     const counts = index.countsOf(word)
     let hits = 0
@@ -157,14 +163,16 @@ export function runAtlasSearchStage(
     for (let i = 0; i < docs.length; i++) {
       const count = counts[textNumbers[i]]
       if (count === 0) continue
+      wordsFound[i]++
       const relativeLength = roundLength(index.lengthOf(textNumbers[i])) / averageLength
       scores[i] += (weight * count) / (count + K1 * (1 - B + B * relativeLength))
     }
   }
   index.dropIfOutdated(characters, isWholeCollection)
 
+  const wordsNeeded = matchCriteria === 'all' ? queryWords.size : 1
   const found: number[] = []
-  for (let i = 0; i < docs.length; i++) if (scores[i] > 0) found.push(i)
+  for (let i = 0; i < docs.length; i++) if (wordsFound[i] >= wordsNeeded) found.push(i)
   // The sort is stable: documents with equal scores stay in their original order
   found.sort((a, b) => scores[b] - scores[a])
   return found.map(i => ({ ...docs[i], score: scores[i] }))

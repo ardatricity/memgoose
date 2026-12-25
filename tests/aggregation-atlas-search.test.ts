@@ -422,6 +422,20 @@ describe('$search ranking', () => {
     for (const [query, expected] of searches) await assertHits(Texts, query, expected)
   })
 
+  it('finds only documents with all of the words with matchCriteria', async () => {
+    const Texts = await collectionOf(['red fox', 'red', 'fox', 'red red fox jumps', 'blue'])
+    const search = async (query: string, matchCriteria: unknown) =>
+      (await Texts.aggregate([{ $search: { text: { path: 'text', query, matchCriteria } } }])).map(
+        r => r.place
+      )
+
+    assert.deepStrictEqual(await search('red fox', 'any'), [0, 3, 1, 2])
+    assert.deepStrictEqual(await search('red fox', 'all'), [0, 3])
+    assert.deepStrictEqual(await search('red red', 'all'), [1, 3, 0])
+    assert.deepStrictEqual(await search('red cat', 'all'), [])
+    await assert.rejects(() => search('red fox', 'some'), /matchCriteria has to be/)
+  })
+
   it('counts a long text against a hit', async () => {
     const Texts = await collectionOf([
       'red',
