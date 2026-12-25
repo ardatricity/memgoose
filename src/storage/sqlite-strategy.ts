@@ -17,10 +17,17 @@ try {
   Database = null
 }
 
-export interface SqliteStorageOptions {
-  dataPath: string
-  modelName: string
-}
+/**
+ * Where the SQLite strategy stores models. With `dataPath`, each model gets a
+ * database file in that directory. With `database`, each model gets a table in
+ * that database, which has to be open already and to have better-sqlite3's API.
+ * memgoose never closes it.
+ */
+export type SqliteLocation =
+  | { dataPath: string; database?: undefined }
+  | { database: any; dataPath?: undefined }
+
+export type SqliteStorageOptions = SqliteLocation & { modelName: string }
 
 // Unique index metadata for constraint checking
 type UniqueIndexMetadata = {
@@ -38,6 +45,7 @@ type StatementInstance = any // Will be Database.Statement when installed
  */
 export class SqliteStorageStrategy<T extends object> implements StorageStrategy<T> {
   private _db: DatabaseInstance | null = null
+  private _openDatabase?: DatabaseInstance
   private _dataPath: string
   private _modelName: string
   private _dbFilePath: string
@@ -63,7 +71,7 @@ export class SqliteStorageStrategy<T extends object> implements StorageStrategy<
 
   constructor(options: SqliteStorageOptions) {
     // Check if better-sqlite3 is installed
-    if (!Database) {
+    if (!options.database && !Database) {
       throw new Error(
         'SQLite storage requires the "better-sqlite3" package to be installed.\n' +
           'Install it with: npm install better-sqlite3\n' +
@@ -71,7 +79,8 @@ export class SqliteStorageStrategy<T extends object> implements StorageStrategy<
       )
     }
 
-    this._dataPath = options.dataPath
+    this._openDatabase = options.database
+    this._dataPath = options.dataPath ?? ''
     this._modelName = options.modelName
     this._dbFilePath = path.join(this._dataPath, `${this._modelName}.db`)
     this._tableName = `${this._modelName}_docs`
@@ -86,18 +95,22 @@ export class SqliteStorageStrategy<T extends object> implements StorageStrategy<
   }
 
   async initialize(): Promise<void> {
-    // Ensure data directory exists
-    if (!fs.existsSync(this._dataPath)) {
-      fs.mkdirSync(this._dataPath, { recursive: true })
+    if (this._openDatabase) {
+      this._db = this._openDatabase
+    } else {
+      // Ensure data directory exists
+      if (!fs.existsSync(this._dataPath)) {
+        fs.mkdirSync(this._dataPath, { recursive: true })
+      }
+
+      // Open database
+      this._db = new Database(this._dbFilePath)
+
+      // Enable WAL mode for better concurrency
+      this._db.pragma('journal_mode = WAL')
+      // Set reasonable busy timeout (5 seconds)
+      this._db.pragma('busy_timeout = 5000')
     }
-
-    // Open database
-    this._db = new Database(this._dbFilePath)
-
-    // Enable WAL mode for better concurrency
-    this._db.pragma('journal_mode = WAL')
-    // Set reasonable busy timeout (5 seconds)
-    this._db.pragma('busy_timeout = 5000')
 
     // Create table if not exists
     this._db.exec(`
@@ -378,6 +391,12 @@ export class SqliteStorageStrategy<T extends object> implements StorageStrategy<
     // Clear in-memory data
     this._uniqueIndexes.clear()
 
+    if (this._openDatabase) {
+      this._openDatabase.exec(`DROP TABLE IF EXISTS ${this._tableName}`)
+      this._openDatabase.prepare('DELETE FROM _schema WHERE modelName = ?').run(this._modelName)
+      return
+    }
+
     // Delete the database file
     try {
       await fs.promises.unlink(this._dbFilePath)
@@ -643,7 +662,7 @@ export class SqliteStorageStrategy<T extends object> implements StorageStrategy<
   // Cleanup method to close database connection
   close(): void {
     if (this._db) {
-      this._db.close()
+      if (!this._openDatabase) this._db.close()
       this._db = null
     }
   }

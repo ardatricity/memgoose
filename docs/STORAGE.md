@@ -234,6 +234,20 @@ data/
 
 Each database uses SQLite's Write-Ahead Logging (WAL) mode for better concurrency.
 
+### Using an Open Database
+
+Pass `database` instead of `dataPath` to keep the models in a database that is already open. It needs better-sqlite3's API. Each model gets a table of its own, `disconnect()` leaves the database open, and `dropDatabase()` drops the tables of its models only.
+
+```typescript
+import BetterSqlite3 from 'better-sqlite3'
+import { createDatabase } from 'memgoose'
+
+const db = createDatabase({
+  storage: 'sqlite',
+  sqlite: { database: new BetterSqlite3('./app.db') }
+})
+```
+
 ### Features in Detail
 
 #### ACID Guarantees

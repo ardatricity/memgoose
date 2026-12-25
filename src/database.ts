@@ -3,6 +3,7 @@ import {
   MemoryStorageStrategy,
   FileStorageStrategy,
   SqliteStorageStrategy,
+  SqliteLocation,
   WiredTigerStorageStrategy
 } from './storage'
 import { Model } from './model'
@@ -29,9 +30,7 @@ export interface DatabaseConfig {
       workerThreshold?: number
     }
   }
-  sqlite?: {
-    dataPath: string
-  }
+  sqlite?: SqliteLocation
   wiredtiger?: {
     dataPath: string
     cacheSize?: string // e.g., "500M", "1G"
@@ -83,7 +82,7 @@ export class Database {
       })
     } else if (this._config.storage === 'sqlite' && this._config.sqlite) {
       storage = new SqliteStorageStrategy<T>({
-        dataPath: this._config.sqlite.dataPath,
+        ...this._config.sqlite,
         modelName: name
       })
     } else if (this._config.storage === 'wiredtiger' && this._config.wiredtiger) {
