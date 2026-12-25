@@ -153,6 +153,9 @@ connect({ storage: 'memory' })
 // SQLite (persistent, ACID, native SQL queries)
 connect({ storage: 'sqlite', sqlite: { dataPath: './data' } })
 
+// SQLite in a Cloudflare Durable Object (see docs/STORAGE.md)
+connect({ storage: 'sqlite', sqlite: { database: durableObjectDatabase(ctx.storage) } })
+
 // WiredTiger (enterprise-grade)
 connect({ storage: 'wiredtiger', wiredtiger: { dataPath: './data' } })
 

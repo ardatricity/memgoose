@@ -248,6 +248,27 @@ const db = createDatabase({
 })
 ```
 
+#### Cloudflare Durable Objects
+
+`durableObjectDatabase` gives a Durable Object's own SQLite that API, so better-sqlite3 isn't needed there:
+
+```typescript
+import { DurableObject } from 'cloudflare:workers'
+import { createDatabase, durableObjectDatabase } from 'memgoose'
+
+export class Account extends DurableObject {
+  db = createDatabase({
+    storage: 'sqlite',
+    sqlite: { database: durableObjectDatabase(this.ctx.storage) }
+  })
+}
+```
+
+Durable Objects refuse some of what SQLite takes elsewhere, and such a query fails with SQLite's error:
+
+- `$regex`, regex values and `$all` need custom SQL functions ("no such function")
+- a query binds at most 100 values, such as the members of an `$in` ("too many SQL variables")
+
 ### Features in Detail
 
 #### ACID Guarantees

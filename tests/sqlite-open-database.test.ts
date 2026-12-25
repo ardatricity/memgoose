@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert'
 import BetterSqlite3 from 'better-sqlite3'
-import { createDatabase, Schema } from '../index'
+import { createDatabase, durableObjectDatabase, Schema } from '../index'
 
 const tablesOf = (open: BetterSqlite3.Database) =>
   open.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").pluck().all()
@@ -56,4 +56,44 @@ test('SQLite storage in an open database', async t => {
     )
     open.close()
   })
+})
+
+test("SQLite storage in a Durable Object's database", async () => {
+  // A stand-in for ctx.storage that runs its calls on a better-sqlite3 database
+  const open = new BetterSqlite3(':memory:')
+  const storage = {
+    sql: {
+      exec(query: string, ...params: unknown[]) {
+        const statement = open.prepare(query)
+        const rows = statement.reader ? statement.all(...params) : []
+        if (!statement.reader) statement.run(...params)
+        return { toArray: () => rows }
+      }
+    },
+    transactionSync: <T>(run: () => T): T => open.transaction(run)()
+  }
+  const db = createDatabase({
+    storage: 'sqlite',
+    sqlite: { database: durableObjectDatabase(storage) }
+  })
+  const User = db.model('User', userSchema())
+
+  await User.create({ name: 'Alice', age: 25 })
+  await User.insertMany([
+    { name: 'Bob', age: 40 },
+    { name: 'Carol', age: 33 }
+  ])
+  const byAge = await User.find({ age: { $gt: 30 } }, { sort: { age: -1 } })
+  assert.deepStrictEqual(
+    byAge.map(user => user.name),
+    ['Bob', 'Carol']
+  )
+  assert.strictEqual(
+    (await User.updateMany({ age: { $gt: 30 } }, { $set: { age: 50 } })).modifiedCount,
+    2
+  )
+  assert.strictEqual((await User.deleteMany({ age: 50 })).deletedCount, 2)
+  assert.strictEqual(await User.countDocuments(), 1)
+  await assert.rejects(async () => await User.find({ name: { $regex: /^A/ } }), /no such function/)
+  open.close()
 })

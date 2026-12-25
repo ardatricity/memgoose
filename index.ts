@@ -112,6 +112,7 @@ import {
 export const MemoryStorageStrategy = _MemoryStorageStrategy
 export const FileStorageStrategy = _FileStorageStrategy
 export const SqliteStorageStrategy = _SqliteStorageStrategy
+export { durableObjectDatabase } from './src/storage'
 export type { StorageStrategy, FileStorageOptions, SqliteStorageOptions } from './src/storage'
 
 // Default export - mongoose-compatible structure
